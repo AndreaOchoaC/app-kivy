@@ -10,7 +10,7 @@
             id: stage
 
         Label:
-            text: str(int(root.score))
+            text: str(int(root.score)) + " s"
             font_size: "54sp"
             bold: True
             color: 1, 1, 1, 1
@@ -19,6 +19,15 @@
             size_hint: None, None
             size: dp(180), dp(70)
             pos_hint: {"center_x": 0.5, "top": 0.96}
+
+        Label:
+            text: "NIVEL " + str(int(root.level))
+            font_size: "14sp"
+            bold: True
+            color: 1, 1, 1, 1
+            size_hint: None, None
+            size: dp(100), dp(44)
+            pos: arena.x + dp(12), arena.top - dp(54)
 
         Label:
             text: "MEJOR  " + str(int(root.best))
@@ -38,12 +47,12 @@
             padding: dp(22)
             spacing: dp(10)
             Title:
-                text: "¡Cuadrado Saltarín!"
+                text: "Fin del juego" if root.phase == "over" else "¡Cuadrado Saltarín!"
             Body:
-                text: "Toca la pantalla para saltar y esquivar los obstáculos."
+                text: "Toca para saltar los cuadros rojos y empujar los amarillos." if root.phase == "ready" else ("Toca el botón para intentarlo otra vez." if root.phase == "over" else "")
             Caption:
-                text: "Puntuación: " + str(int(root.score)) + "  |  Mejor: " + str(int(root.best))
+                text: "Tiempo: " + str(int(root.score)) + " s  |  Mejor: " + str(int(root.best)) + " s"
             PillButton:
                 text: "Jugar" if root.phase == "ready" else "Jugar otra vez"
                 accent: root.accent
-                on_release: root.play_again() if root.phase == "over" else root.start_game()
+                on_release: root.start_game() if root.phase == "ready" else root.play_again()
