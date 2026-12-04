@@ -1,480 +1,267 @@
-"""Flappy Bird: toca para aletear y pasa entre los tubos.
+"""Juego de salto: mueve un cuadrado y evita los obstáculos."""
 
-Todo se dibuja por código (sin imágenes). Es un buen ejemplo de un juego completo:
-
-  * Fases propias dentro del juego: "ready" (esperando el primer toque), "play", "dead" y
-    "over" (el pájaro ya cayó y se muestra el marcador final).
-  * Física sencilla con gravedad: velocidad vertical que cambia con el tiempo (dt).
-  * Escala por altura de pantalla: todas las medidas están en «unidades» (u = alto/640),
-    así el juego se ve igual en un móvil pequeño que en uno grande.
-  * Fondo con parallax (capas que se mueven a distinta velocidad) usando texturas en mosaico.
-  * Colisiones círculo-rectángulo, partículas, sacudida de pantalla y sonidos.
-
-Cómo se conecta con la app:
-  * `run_update = True`  ->  la app llama a update(dt) unas 60 veces por segundo.
-  * panel.kv tiene los textos (marcador, «TOCA PARA VOLAR») y la tarjeta de fin de partida.
-  * Lo que se dibuja a mano (cielo, tubos, pájaro) va en `GameStage`, del que se ocupa hub/gamekit.py.
-  * self.save / self.load recuerdan la mejor puntuación aunque cierres la app.
-
-Para cambiar el juego, empieza por las constantes de aquí abajo (gravedad, salto, hueco...).
-"""
-
-import math
 import random
 
-from kivy.animation import Animation
-from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, PopMatrix, PushMatrix, Rectangle, Rotate, Scale, Translate
+from kivy.core.image import Image as CoreImage
+from kivy.graphics import Color, Ellipse, InstructionGroup, Rectangle
 from kivy.metrics import dp
-from kivy.properties import BooleanProperty, NumericProperty, StringProperty
-from kivy.utils import get_color_from_hex as hx
+from kivy.properties import NumericProperty, StringProperty
+from kivy.utils import get_color_from_hex
 
-from hub.gamekit import ParticleBurst, play_sound, vertical_gradient, vibrate, warm_up_sounds
 from hub.panel import PanelScreen
-
-from .art import ground_texture, pipe_body_texture, pipe_cap_texture, skyline_texture
-
-# ---- Constantes de juego (en «unidades»: 1 unidad = alto de pantalla / 640) ----------
-GRAVITY = 1500.0        # aceleración hacia abajo
-FLAP_SPEED = 440.0      # velocidad hacia arriba al aletear
-MAX_FALL = 640.0        # velocidad máxima de caída
-GROUND_H = 84.0         # alto del suelo
-BIRD_R = 14.0           # radio de colisión del pájaro (un poco menor que el dibujo: es justo)
-PIPE_W = 58.0           # ancho del cuerpo del tubo
-CAP_W, CAP_H = 66.0, 26.0
-PIPE_SPACING = 218.0    # distancia horizontal entre tubos
-START_SPEED = 138.0     # velocidad de los tubos al inicio...
-MAX_SPEED = 188.0       # ...y al final
-GAP_START, GAP_MIN = 170.0, 142.0   # hueco entre tubos: empieza amplio y se va cerrando
-HUD_H = 64.0            # alto de la zona superior (los tubos no dejan el hueco ahí)
-KEY_SPACE, KEY_UP = 32, 273
-
-# Colores del pájaro (¡cámbialos!)
-BIRD_BODY = "#FFD23F"
-BIRD_WING = "#F5A80A"
-
-
-def _circle_hits_rect(cx, cy, r, rx, ry, rw, rh):
-    """¿Un círculo (cx, cy, r) toca el rectángulo (rx, ry, rw, rh)?"""
-    nearest_x = max(rx, min(cx, rx + rw))
-    nearest_y = max(ry, min(cy, ry + rh))
-    return (cx - nearest_x) ** 2 + (cy - nearest_y) ** 2 < r * r
 
 
 class PilarPanel(PanelScreen):
-    run_update = True               # ¡el interruptor del juego!
+    run_update = True
 
     score = NumericProperty(0)
     best = NumericProperty(0)
-    phase = StringProperty("ready")     # "ready", "play", "dead" u "over"
-    new_record = BooleanProperty(False)
+    level = NumericProperty(1)
+    phase = StringProperty("ready")
 
-    # ------------------------------------------------------------------ construcción
     def on_build(self):
         self.best = self.load("best", 0)
         self.stage = self.ids.stage
-        # La tarjeta de «fin de partida» viene en el .kv, pero solo se muestra al perder.
-        # (`ids` guarda referencias débiles: `.__self__` nos da el widget de verdad, para que
-        #  no desaparezca mientras está fuera de la pantalla.)
-        self._overlay = self.ids.overlay.__self__
-        self.ids.arena.remove_widget(self._overlay)
-
-        self.u = 1.0                # escala; se calcula en _layout() con el alto real
-        self.time = 0.0
-        self.scroll_ground = 0.0
-        self.scroll_city = 0.0
-        self.flap_glow = 0.0
-        self.shake = 0.0
-        self.flash = 0.0
-        self.dead_timer = 0.0
-        self.pipes = []
-        self._keys_bound = False
-
+        self.player_texture = CoreImage(self.asset("personaje.jpg")).texture
+        self.player_aspect = self.player_texture.width / self.player_texture.height
         self._build_scene()
-        self.stage.bind(size=lambda *_: self._on_resize())
+        self.stage.bind(size=lambda *_args: self._layout())
+        self._layout()
         self.new_game()
 
     def _build_scene(self):
-        """Crea una sola vez todo lo que se dibuja (después solo se mueve, nunca se vuelve a crear)."""
-        stage = self.stage
-        tex_sky = vertical_gradient(["#2F9BF2", "#6CC4FF", "#C6EEFF"])
-        self.tex_city = skyline_texture()
-        self.tex_ground = ground_texture()
-        tex_body, tex_cap = pipe_body_texture(), pipe_cap_texture()
-
-        with stage.canvas:
+        with self.stage.canvas:
+            self.sky_color = Color(*get_color_from_hex("#87CEEB"))
+            self.sky = Rectangle(pos=(0, 0), size=(10, 10))
+            Color(*get_color_from_hex("#FFD84D"))
+            self.sun = Ellipse(pos=(0, 0), size=(10, 10))
+            self.ground_color = Color(*get_color_from_hex("#62C968"))
+            self.ground = Rectangle(pos=(0, 0), size=(10, 10))
             Color(1, 1, 1, 1)
-            self.sky = Rectangle(texture=tex_sky, size=(10, 10))
-            self.city = Rectangle(texture=self.tex_city, size=(10, 10))
+            self.player = Rectangle(
+                pos=(0, 0),
+                size=(10, 10),
+                texture=self.player_texture,
+            )
+            self.obstacle_masks = []
+            self.obstacle_art = []
+            for _ in range(3):
+                Color(1, 1, 1, 0)
+                mask = Rectangle(pos=(-100, -100), size=(10, 10))
+                self.obstacle_masks.append(mask)
 
-            # Nubes: 4 elipses por nube. Se reutilizan siempre (no se crean más).
-            self.clouds = []
-            for _ in range(5):
-                Color(1, 1, 1, 0.9)
-                parts = [Ellipse(size=(1, 1)) for _ in range(4)]
-                self.clouds.append({"parts": parts, "x": 0, "y": 0, "s": 1, "v": 0})
+                safe_group = InstructionGroup()
+                safe_outline_color = Color(0.45, 0.25, 0.04, 0)
+                safe_group.add(safe_outline_color)
+                safe_outline = Rectangle()
+                safe_group.add(safe_outline)
+                safe_fill_color = Color(0.93, 0.66, 0.1, 0)
+                safe_group.add(safe_fill_color)
+                safe_fill = Rectangle()
+                safe_group.add(safe_fill)
+                safe_detail_color = Color(0.5, 0.29, 0.05, 0)
+                safe_group.add(safe_detail_color)
+                safe_details = [Rectangle() for _ in range(3)]
+                for detail in safe_details:
+                    safe_group.add(detail)
+                self.stage.canvas.add(safe_group)
 
-            # Tubos: 4 pares (se reciclan al salir por la izquierda).
-            Color(1, 1, 1, 1)
-            for _ in range(4):
-                self.pipes.append(
-                    {
-                        "x": -999.0, "gap_y": 0.0, "gap": GAP_START, "passed": False,
-                        "top_body": Rectangle(texture=tex_body, size=(1, 1)),
-                        "top_cap": Rectangle(texture=tex_cap, size=(1, 1)),
-                        "bot_body": Rectangle(texture=tex_body, size=(1, 1)),
-                        "bot_cap": Rectangle(texture=tex_cap, size=(1, 1)),
-                    }
-                )
+                danger_group = InstructionGroup()
+                danger_color = Color(0.22, 0.58, 0.21, 0)
+                danger_group.add(danger_color)
+                danger_shapes = [Rectangle() for _ in range(5)]
+                for shape in danger_shapes:
+                    danger_group.add(shape)
+                self.stage.canvas.add(danger_group)
 
-            Color(1, 1, 1, 1)
-            self.ground = Rectangle(texture=self.tex_ground, size=(10, 10))
-            self._build_bird()
-
-        # Encima de todo: partículas y el destello blanco al chocar.
-        self.particles = ParticleBurst(stage.fx, capacity=90)
-        self.flash_color = Color(1, 1, 1, 0)
-        self.flash_rect = Rectangle(size=(10, 10))
-        stage.fx.add(self.flash_color)
-        stage.fx.add(self.flash_rect)
-
-    def _build_bird(self):
-        """Dibuja el pájaro con elipses. Sus medidas están en unidades y se escalan con Scale."""
-        PushMatrix()
-        self.bird_move = Translate(0, 0)
-        self.bird_turn = Rotate(angle=0, axis=(0, 0, 1), origin=(0, 0))
-        self.bird_scale = Scale(1, 1, 1)
-        Color(*hx("#F4A300"))
-        Ellipse(pos=(-27, -5), size=(15, 11))                        # cola
-        Color(*hx("#3B2A12"))
-        Ellipse(pos=(-20, -17), size=(40, 34))                       # contorno del cuerpo
-        Color(*hx(BIRD_BODY))
-        Ellipse(pos=(-18, -15), size=(36, 30))                       # cuerpo
-        Color(*hx("#FFF1B0"))
-        Ellipse(pos=(-8, -14), size=(24, 14))                        # panza
-        Color(*hx("#B36B00"))
-        self.wing_edge = Ellipse(pos=(-15, -8), size=(20, 14))       # ala (contorno)
-        Color(*hx(BIRD_WING))
-        self.wing = Ellipse(pos=(-14, -7), size=(18, 12))            # ala
-        Color(*hx("#3B2A12"))
-        Ellipse(pos=(3, 1), size=(16, 16))                           # ojo (contorno)
-        Color(1, 1, 1, 1)
-        Ellipse(pos=(4, 2), size=(14, 14))                           # ojo
-        Color(0.05, 0.05, 0.08, 1)
-        self.pupil = Ellipse(pos=(10, 5), size=(6, 6))               # pupila
-        Color(*hx("#FF7A2F"))
-        Ellipse(pos=(12, -3), size=(17, 9))                          # pico (arriba)
-        Color(*hx("#E4571A"))
-        Ellipse(pos=(12, -9), size=(14, 8))                          # pico (abajo)
-        PopMatrix()
-
-    # ------------------------------------------------------------------ geometría
-    def _on_resize(self):
-        self._layout()
-        if self.phase == "ready":
-            self.new_game()      # reacomoda al pájaro y los tubos al nuevo tamaño
+                self.obstacle_art.append({
+                    "safe_colors": (
+                        safe_outline_color,
+                        safe_fill_color,
+                        safe_detail_color,
+                    ),
+                    "safe_shapes": (safe_outline, safe_fill, *safe_details),
+                    "danger_color": danger_color,
+                    "danger_shapes": danger_shapes,
+                })
+        self._obstacle_kinds = ["safe"] * len(self.obstacle_masks)
 
     def _layout(self):
-        """Coloca y dimensiona lo que no se mueve cada cuadro. Se llama al conocer el tamaño."""
-        w, h = self.stage.size
-        u = self.u = h / 640.0
-        self.sky.size = (w, h)
-        self.flash_rect.size = (w, h)
-
-        ground_h = GROUND_H * u
+        width, height = self.stage.size
+        ground_height = dp(70)
         self.ground.pos = (0, 0)
-        self.ground.size = (w, ground_h)
-        self.ground_tile = 64 * (ground_h / 32.0)       # ancho en pantalla de una repetición
+        self.ground.size = (width, ground_height)
+        self.sky.pos = (0, ground_height)
+        self.sky.size = (width, height - ground_height)
+        sun_size = dp(54)
+        self.sun.pos = (width - sun_size - dp(24), height - sun_size - dp(24))
+        self.sun.size = (sun_size, sun_size)
+        self.ground_y = ground_height
+        player_height = dp(64)
+        self.player_size = (player_height * self.player_aspect, player_height)
+        if self.phase == "ready":
+            self.player.pos = (dp(48), self.ground_y)
+            self.player.size = self.player_size
 
-        city_h = 112 * u
-        self.city.pos = (0, ground_h - 4 * u)
-        self.city.size = (w, city_h)
-        self.city_tile = 256 * (city_h / 64.0)
-
-        self.ground_top = ground_h
-        self.bird_x = w * 0.30
-        self.top_limit = h - 6 * u
-        self.bird_scale.xyz = (u, u, u)
-
-    def _place_clouds(self):
-        w, h = self.stage.size
-        u = self.u
-        for i, cloud in enumerate(self.clouds):
-            cloud["s"] = random.uniform(0.8, 1.5) * u
-            cloud["x"] = (i + random.random() * 0.8) * (w / len(self.clouds)) * 1.15
-            cloud["y"] = h * random.uniform(0.52, 0.86)
-            cloud["v"] = random.uniform(6, 16) * u
-
-    def _move_clouds(self, dt):
-        w, h = self.stage.size
-        shapes = ((0, 0, 70, 26), (14, 9, 44, 32), (36, 5, 40, 28), (-12, 3, 34, 20))
-        for cloud in self.clouds:
-            cloud["x"] -= cloud["v"] * dt
-            s = cloud["s"]
-            if cloud["x"] < -110 * s:
-                cloud["x"] = w + random.uniform(10, 120) * s
-                cloud["y"] = h * random.uniform(0.52, 0.86)
-            for part, (ox, oy, pw, ph) in zip(cloud["parts"], shapes):
-                part.pos = (cloud["x"] + ox * s, cloud["y"] + oy * s)
-                part.size = (pw * s, ph * s)
-
-    # ------------------------------------------------------------------ partida
     def new_game(self):
-        """Deja todo como al principio: el pájaro flota esperando el primer toque."""
-        self._layout()
-        self._hide_overlay()
-        u = self.u
-        h = self.stage.height
         self.score = 0
-        self.new_record = False
+        self.level = 1
         self.phase = "ready"
-        self.time = 0.0
-        self.dead_timer = 0.0
-        self.shake = 0.0
-        self.flash = 0.0
-        self.flap_glow = 0.0
-        self.bird_y = h * 0.56
-        self.base_y = self.bird_y
-        self.bird_vy = 0.0
-        self.angle = 0.0
-        self.speed = START_SPEED
-        self.gap = GAP_START
-        self.last_gap_y = h * 0.55
-        for i, pipe in enumerate(self.pipes):
-            self._spawn_pipe(pipe, self.stage.width + 70 * u + i * PIPE_SPACING * u)
-        self.particles.clear()
-        self._place_clouds()
-        self._draw_pipes()
-        self._draw_bird()
+        self.player_speed = 0
+        width = self.stage.width
+        self.sky_color.rgba = get_color_from_hex("#87CEEB")
+        self.ground_color.rgba = get_color_from_hex("#62C968")
+        self.player.pos = (dp(48), self.ground_y)
+        self.player.size = self.player_size
+        for index, obstacle in enumerate(self.obstacle_masks):
+            self._set_obstacle_kind(index, "safe" if index != 1 else "danger")
+            obstacle.pos = (width + dp(260) * (index + 1), self.ground_y)
+            self._layout_obstacle(index)
 
-    def play_again(self):
-        """Botón «Jugar otra vez» de la tarjeta final."""
-        self.new_game()
-
-    def _spawn_pipe(self, pipe, x):
-        """Coloca un tubo en `x` con el hueco a una altura al azar (sin saltos imposibles)."""
-        u = self.u
-        gap = self.gap * u
-        low = self.ground_top + gap / 2 + 46 * u
-        high = self.stage.height - HUD_H * u - gap / 2 - 18 * u
-        centre = self.last_gap_y + random.uniform(-190, 190) * u
-        centre = max(low, min(high, centre))
-        self.last_gap_y = centre
-        pipe.update(x=x, gap_y=centre, gap=gap, passed=False)
-
-    def _draw_pipes(self):
-        u = self.u
-        height = self.stage.height
-        for pipe in self.pipes:
-            x, gy, gap = pipe["x"], pipe["gap_y"], pipe["gap"]
-            body_w, cap_w, cap_h = PIPE_W * u, CAP_W * u, CAP_H * u
-            top_edge = gy + gap / 2          # donde empieza el tubo de arriba
-            bottom_edge = gy - gap / 2       # donde termina el tubo de abajo
-            pipe["top_cap"].pos = (x - cap_w / 2, top_edge)
-            pipe["top_cap"].size = (cap_w, cap_h)
-            pipe["top_body"].pos = (x - body_w / 2, top_edge + cap_h)
-            pipe["top_body"].size = (body_w, max(height - top_edge - cap_h + 8, 1))
-            pipe["bot_cap"].pos = (x - cap_w / 2, bottom_edge - cap_h)
-            pipe["bot_cap"].size = (cap_w, cap_h)
-            pipe["bot_body"].pos = (x - body_w / 2, self.ground_top - 6 * u)
-            pipe["bot_body"].size = (body_w, max(bottom_edge - cap_h - self.ground_top + 6 * u, 1))
-
-    def _draw_bird(self):
-        self.bird_move.xy = (self.bird_x, self.bird_y)
-        self.bird_turn.angle = self.angle
-        # El ala sube y baja; mientras aleteas se mueve más rápido.
-        speed = 26 if self.flap_glow > 0 else 9
-        offset = math.sin(self.time * speed) * 4
-        self.wing.pos = (-14, -7 + offset)
-        self.wing_edge.pos = (-15, -8 + offset)
-        self.pupil.pos = (10 + (2 if self.phase in ("dead", "over") else 0), 5)
-
-    # ------------------------------------------------------------------ entrada
-    def on_show(self):
-        self.new_game()
-        warm_up_sounds()
-        if not self._keys_bound:
-            Window.bind(on_key_down=self._on_key_down)
-            self._keys_bound = True
-
-    def on_hide(self):
-        if self._keys_bound:
-            Window.unbind(on_key_down=self._on_key_down)
-            self._keys_bound = False
-        self._hide_overlay()
-
-    def _on_key_down(self, _window, key, *_args):
-        if key in (KEY_SPACE, KEY_UP) and self.phase in ("ready", "play"):
-            self._flap()
-            return True
-        return False
-
-    def on_touch_down(self, touch):
-        if super().on_touch_down(touch):   # primero los botones (volver, jugar otra vez...)
-            return True
-        if self.phase in ("ready", "play"):
-            self._flap()
-            return True
-        return False
-
-    def _flap(self):
-        if self.phase not in ("ready", "play"):
-            return
-        self.phase = "play"
-        u = self.u
-        self.bird_vy = FLAP_SPEED * u
-        self.flap_glow = 0.25
-        play_sound("flap")
-        self.particles.emit(
-            self.bird_x - 16 * u, self.bird_y - 4 * u, (1, 1, 1, 0.9),
-            count=5, speed=70 * u, size=7 * u, life=0.4, gravity=-60 * u,
+    def hits_player(self, obstacle):
+        player_x = self.player.pos[0] + dp(4)
+        player_y = self.player.pos[1] + dp(3)
+        player_width = self.player.size[0] - dp(8)
+        player_height = self.player.size[1] - dp(6)
+        obstacle_x, obstacle_y = obstacle.pos
+        obstacle_width, obstacle_height = obstacle.size
+        return (
+            player_x < obstacle_x + obstacle_width
+            and player_x + player_width > obstacle_x
+            and player_y < obstacle_y + obstacle_height
+            and player_y + player_height > obstacle_y
         )
 
-    # ------------------------------------------------------------------ bucle
-    def update(self, dt):
-        dt = min(dt, 0.05)              # si un cuadro tarda mucho, no damos un salto enorme
-        self.time += dt
-        u = self.u
-        self.flap_glow = max(0.0, self.flap_glow - dt)
-        self._move_clouds(dt)
-        self.particles.update(dt)
+    def start_game(self):
+        self.score = 0
+        self.level = 1
+        self.phase = "play"
+        self.jump()
 
-        # Sacudida y destello al chocar
-        self.shake = max(0.0, self.shake - dt * 3.2)
-        amplitude = self.shake * 12 * u
-        self.stage.shake.xy = (
-            random.uniform(-amplitude, amplitude), random.uniform(-amplitude, amplitude)
-        ) if amplitude > 0.05 else (0, 0)
-        self.flash = max(0.0, self.flash - dt * 2.6)
-        self.flash_color.a = self.flash
-
-        if self.phase == "ready":
-            self._update_ready(dt)
-        elif self.phase == "play":
-            self._update_play(dt)
-        elif self.phase == "dead":
-            self._update_dead(dt)
-        self._scroll(dt)
-        self._draw_pipes()
-        self._draw_bird()
-
-    def _scroll(self, dt):
-        """Suelo y ciudad se desplazan cambiando las coordenadas de la textura (parallax)."""
-        u = self.u
-        if self.phase in ("ready", "play"):
-            self.scroll_ground += self.speed * u * dt
-        self.scroll_city += self.speed * 0.18 * u * dt
-        w = self.stage.width
-        for rect, scroll, tile in (
-            (self.ground, self.scroll_ground, self.ground_tile),
-            (self.city, self.scroll_city, self.city_tile),
-        ):
-            start = (scroll % tile) / tile
-            span = w / tile
-            rect.tex_coords = (start, 0, start + span, 0, start + span, 1, start, 1)
-
-    def _update_ready(self, dt):
-        """Antes del primer toque el pájaro flota arriba y abajo."""
-        self.bird_y = self.base_y + math.sin(self.time * 4.2) * 9 * self.u
-        self.angle = math.sin(self.time * 4.2) * 6
-
-    def _update_play(self, dt):
-        u = self.u
-        # --- Física del pájaro ---
-        self.bird_vy = max(self.bird_vy - GRAVITY * u * dt, -MAX_FALL * u)
-        self.bird_y += self.bird_vy * dt
-        if self.bird_y > self.top_limit:                 # techo: no se puede salir
-            self.bird_y = self.top_limit
-            self.bird_vy = min(self.bird_vy, 0)
-        # Inclinación según la velocidad: hacia arriba un poco, picado hacia abajo mucho.
-        ratio = self.bird_vy / u
-        self.angle = ratio * 0.06 if ratio > 0 else max(-88.0, ratio * 0.14)
-
-        # --- Tubos ---
-        self.speed = min(MAX_SPEED, START_SPEED + self.score * 2.0)
-        self.gap = max(GAP_MIN, GAP_START - self.score * 1.2)
-        farthest = max(p["x"] for p in self.pipes)
-        for pipe in self.pipes:
-            pipe["x"] -= self.speed * u * dt
-            if pipe["x"] < -CAP_W * u:                   # salió por la izquierda: se recicla
-                self._spawn_pipe(pipe, farthest + PIPE_SPACING * u)
-                farthest = pipe["x"]
-            if not pipe["passed"] and pipe["x"] + PIPE_W * u / 2 < self.bird_x - BIRD_R * u:
-                pipe["passed"] = True
-                self.score += 1
-                play_sound("point")
-
-        # --- Colisiones ---
-        if self._collides():
-            self._die()
-
-    def _collides(self):
-        u = self.u
-        r = BIRD_R * u
-        cx, cy = self.bird_x, self.bird_y
-        if cy - r <= self.ground_top:
-            return True
-        body_w, cap_w, cap_h = PIPE_W * u, CAP_W * u, CAP_H * u
-        for pipe in self.pipes:
-            x, gy, gap = pipe["x"], pipe["gap_y"], pipe["gap"]
-            if abs(cx - x) > cap_w / 2 + r:
-                continue
-            top_edge, bottom_edge = gy + gap / 2, gy - gap / 2
-            hits = (
-                _circle_hits_rect(cx, cy, r, x - cap_w / 2, top_edge, cap_w, cap_h),
-                _circle_hits_rect(cx, cy, r, x - body_w / 2, top_edge + cap_h, body_w, 9999),
-                _circle_hits_rect(cx, cy, r, x - cap_w / 2, bottom_edge - cap_h, cap_w, cap_h),
-                _circle_hits_rect(cx, cy, r, x - body_w / 2, 0, body_w, bottom_edge - cap_h),
-            )
-            if any(hits):
-                return True
-        return False
-
-    def _die(self):
-        u = self.u
-        self.phase = "dead"
-        self.bird_vy = 230 * u
-        self.shake = 1.0
-        self.flash = 0.85
-        play_sound("hit")
-        vibrate(70)
-        for color in ((1, 0.82, 0.25, 1), (0.96, 0.66, 0.04, 1), (1, 1, 1, 1)):
-            self.particles.emit(self.bird_x, self.bird_y, color, count=7, speed=230 * u,
-                                size=9 * u, life=0.8, gravity=-700 * u)
-
-    def _update_dead(self, dt):
-        """El pájaro cae girando hasta el suelo y luego aparece la tarjeta de fin de partida."""
-        u = self.u
-        floor = self.ground_top + BIRD_R * u
-        if self.bird_y > floor:
-            self.bird_vy = max(self.bird_vy - GRAVITY * u * dt, -MAX_FALL * u)
-            self.bird_y = max(self.bird_y + self.bird_vy * dt, floor)
-            self.angle = max(-90.0, self.angle - 360 * dt)
+    def _set_obstacle_kind(self, index, kind):
+        self._obstacle_kinds[index] = kind
+        mask = self.obstacle_masks[index]
+        art = self.obstacle_art[index]
+        if kind == "danger":
+            mask.size = (dp(32), dp(48))
+            safe_alpha, danger_alpha = 0, 1
         else:
-            self.angle = -90.0
-            self.dead_timer += dt
-            if self.dead_timer > 0.75:
-                self._game_over()
+            mask.size = (dp(54), dp(34))
+            safe_alpha, danger_alpha = 1, 0
+        for color, rgb in zip(
+            art["safe_colors"],
+            ((0.45, 0.25, 0.04), (0.93, 0.66, 0.1), (0.5, 0.29, 0.05)),
+        ):
+            color.rgba = (*rgb, safe_alpha)
+        art["danger_color"].rgba = (0.22, 0.58, 0.21, danger_alpha)
+        self._layout_obstacle(index)
 
-    def _game_over(self):
-        """Guarda el récord (si lo hay) y muestra la tarjeta con los puntos."""
+    def _layout_obstacle(self, index):
+        x, y = self.obstacle_masks[index].pos
+        width, height = self.obstacle_masks[index].size
+        art = self.obstacle_art[index]
+
+        outline, fill, top_line, middle_line, side_line = art["safe_shapes"]
+        outline.pos = (x, y)
+        outline.size = (width, height)
+        fill.pos = (x + dp(2), y + dp(2))
+        fill.size = (width - dp(4), height - dp(4))
+        top_line.pos = (x + dp(3), y + height * 0.32)
+        top_line.size = (width - dp(6), dp(2))
+        middle_line.pos = (x + dp(3), y + height * 0.62)
+        middle_line.size = (width - dp(6), dp(2))
+        side_line.pos = (x + width * 0.48, y + dp(3))
+        side_line.size = (dp(2), height - dp(6))
+
+        trunk, left_arm, left_joint, right_arm, right_joint = art["danger_shapes"]
+        trunk.pos = (x + width * 0.34, y)
+        trunk.size = (width * 0.32, height)
+        left_arm.pos = (x, y + height * 0.43)
+        left_arm.size = (width * 0.32, height * 0.16)
+        left_joint.pos = (x + width * 0.16, y + height * 0.43)
+        left_joint.size = (width * 0.16, height * 0.38)
+        right_arm.pos = (x + width * 0.5, y + height * 0.58)
+        right_arm.size = (width * 0.34, height * 0.16)
+        right_joint.pos = (x + width * 0.68, y + height * 0.58)
+        right_joint.size = (width * 0.16, height * 0.32)
+
+    def _recycle_obstacle(self, index):
+        obstacle = self.obstacle_masks[index]
+        obstacle_x = max(
+            other.pos[0] + other.size[0] for other in self.obstacle_masks
+        ) + dp(260)
+        obstacle_x += random.uniform(dp(20), dp(100))
+        kind = "danger" if random.random() < 0.35 else "safe"
+        self._set_obstacle_kind(index, kind)
+        obstacle.pos = (obstacle_x, self.ground_y)
+        self._layout_obstacle(index)
+
+    def jump(self):
+        if self.phase == "ready":
+            self.start_game()
+            return
+        if self.phase == "play" and self.player.pos[1] <= self.ground_y + 1:
+            self.player_speed = dp(620)
+
+    def update(self, dt):
+        if self.phase != "play":
+            return
+
+        self.score += dt
+        self.level = int(self.score // 10) + 1
+
+        gravity = dp(1450)
+        speed = dp(190) + (self.level - 1) * dp(18)
+
+        self.player_speed -= gravity * dt
+        player_x, player_y = self.player.pos
+        player_y += self.player_speed * dt
+        if player_y < self.ground_y:
+            player_y = self.ground_y
+            self.player_speed = 0
+        self.player.pos = (player_x, player_y)
+
+        for index, obstacle in enumerate(self.obstacle_masks):
+            obstacle_x, obstacle_y = obstacle.pos
+            obstacle_x -= speed * dt
+            if obstacle_x + obstacle.size[0] < 0:
+                self._recycle_obstacle(index)
+                continue
+            obstacle.pos = (obstacle_x, obstacle_y)
+            self._layout_obstacle(index)
+
+            if self.hits_player(obstacle):
+                if self._obstacle_kinds[index] == "danger":
+                    self.game_over()
+                    return
+                obstacle_x = max(
+                    obstacle_x,
+                    self.player.pos[0] + self.player.size[0] + dp(2),
+                )
+                obstacle.pos = (obstacle_x, obstacle_y)
+                self._layout_obstacle(index)
+
+    def game_over(self):
+        if self.phase != "play":
+            return
         self.phase = "over"
-        if self.score > self.best:
-            self.best = int(self.score)
+        self._save_best()
+
+    def _save_best(self):
+        seconds = int(self.score)
+        if seconds > self.best:
+            self.best = seconds
             self.save("best", self.best)
-            self.new_record = True
-        self._show_overlay()
+            self.toast("¡Nuevo récord!")
 
-    # ------------------------------------------------------------------ tarjeta final
-    def _show_overlay(self):
-        if self._overlay.parent is None:
-            self.ids.arena.add_widget(self._overlay)
-        card = self.ids.over_card
-        Animation.cancel_all(card)
-        card.opacity = 0
-        card.offset_y = -dp(30)
-        Animation(opacity=1, offset_y=0, d=0.35, t="out_cubic").start(card)
+    def play_again(self):
+        self.new_game()
+        self.phase = "ready"
 
-    def _hide_overlay(self):
-        if self._overlay.parent is not None:
-            self._overlay.parent.remove_widget(self._overlay)
+    def on_touch_down(self, touch):
+        if super().on_touch_down(touch):
+            return True
+        if self.phase == "ready" or self.phase == "play":
+            self.jump()
+            return True
+        return False
