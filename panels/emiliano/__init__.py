@@ -12,7 +12,7 @@ PANEL = PanelInfo(
     # así que NO tienes que cambiarlo.
     id=__name__.rsplit(".", 1)[-1],
     title="Emiliano",
-    subtitle="Flappy Bird",
+    subtitle="Memorama",
     author="Emiliano",
     color="#2FB8FF",             # color de tu tarjeta (formato "#RRGGBB")
     screen_class=EmilianoPanel,     # la clase de panel.py (si le cambias el nombre, cámbialo aquí)

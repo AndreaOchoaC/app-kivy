@@ -20,14 +20,16 @@ from hub.panel import PanelScreen
 # Memorama
 # ---------------------------------------------------------------------------
 IMAGENES = {
-    "gato": "banana.png",
-    "perro": "cadillac.png",
-    "pez": "cafe.png",
+    "gato": "gato.png",
+    "perro": "perro.png",
+    "pez": "pez.png",
+    "cadillac": "cadillac.png",
 }
 COLORES_RESPALDO = {
     "gato":  (0.95, 0.60, 0.20, 1),
     "perro": (0.30, 0.65, 0.90, 1),
     "pez":   (0.40, 0.80, 0.45, 1),
+    "cadillac": (0.70, 0.50, 0.90, 1),
 }
 DORSO = "dorso.png"
 COLOR_DORSO = (0.25, 0.25, 0.35, 1)
@@ -91,7 +93,7 @@ class EmilianoPanel(PanelScreen):
         raiz.add_widget(self.lbl_marcador)
 
         self.tablero = GridLayout(
-            cols=3,
+            cols=4,
             rows=2,
             spacing=dp(8),
         )
