@@ -1,5 +1,7 @@
 # App · Proyecto final de Python con Kivy
 
+**Link de la presentación final** https://docs.google.com/presentation/d/1Kj1NbRCqL-lc31B81h3uh2mU10YLyVET6l4UjM0ZLbA/edit?usp=sharing
+
 Una app de celular hecha **entre todo el equipo**: una portada sencilla y **un panel por alumno**.
 Cada panel arranca con el juego **Flappy Bird** terminado; cada alumno lo cambia por lo que quiera (otro juego, una app útil, varias ventanas...) y,
 al final, todos los paneles se unen en una sola app que funciona en **Android, iPhone y PC**.
